@@ -2,6 +2,9 @@
 Keeps two Streamlit dementia-model apps awake by running a simulation on each,
 then confirms the simulation embedded on the USC Schaeffer page works.
 
+If an app has already gone to sleep, clicks Streamlit's
+"Yes, get this app back up!" button first, then runs the simulation.
+
 Exits with an error if any check fails, so GitHub emails you about the failed run.
 """
 import sys
@@ -27,11 +30,44 @@ CHART = (
     ".js-plotly-plot, .vega-embed"
 )
 RUN_BUTTON = "button:has-text('Run Simulation')"
+# Shown by Streamlit Community Cloud when an app has gone to sleep.
+WAKE_BUTTON = "button:has-text('get this app back up')"
 LOAD_TIMEOUT = 5 * 60 * 1000   # a cold Streamlit app can take a few minutes to start
 RESULT_TIMEOUT = 3 * 60 * 1000
 
 SHOTS = Path("screenshots")
 SHOTS.mkdir(exist_ok=True)
+
+
+def wake_if_asleep(page, label):
+    """If any frame on the page shows Streamlit's sleep screen, click the wake button.
+
+    Returns True if a wake button was clicked.
+    """
+    for frame in page.frames:
+        try:
+            btn = frame.locator(WAKE_BUTTON).first
+            if btn.count() > 0 and btn.is_visible():
+                btn.click()
+                print(f"  {label}: app was asleep, clicked 'Yes, get this app back up!'")
+                return True
+        except Exception:
+            pass  # frame was still loading or navigated away
+    return False
+
+
+def wait_for_run_button_anywhere(page, timeout_ms):
+    """Wait until any frame on the page shows the Run Simulation button."""
+    deadline = time.time() + timeout_ms / 1000
+    while time.time() < deadline:
+        for frame in page.frames:
+            try:
+                if frame.locator(RUN_BUTTON).count() > 0:
+                    return True
+            except Exception:
+                pass
+        page.wait_for_timeout(3000)
+    return False
 
 
 def run_simulation(scope, label):
@@ -47,6 +83,10 @@ def check_app(browser, name, url):
     try:
         # Visit the public URL first: this is what triggers Streamlit to start the app.
         page.goto(url, timeout=LOAD_TIMEOUT)
+        page.wait_for_timeout(5000)
+        # If the app went to sleep, wake it and wait for it to finish booting.
+        if wake_if_asleep(page, name):
+            wait_for_run_button_anywhere(page, LOAD_TIMEOUT)
         # Then open the app content directly (the public URL wraps it in an iframe).
         page.goto(url.rstrip("/") + "/~/+/", timeout=LOAD_TIMEOUT)
         run_simulation(page, name)
@@ -68,9 +108,10 @@ def check_schaeffer(browser):
         iframe.wait_for(state="attached", timeout=60_000)
         iframe.scroll_into_view_if_needed()
         # The Streamlit embed nests the app in frames, so search every frame
-        # on the page for the Run Simulation button.
+        # on the page for the Run Simulation button (waking the app if needed).
         deadline = time.time() + LOAD_TIMEOUT / 1000
         while time.time() < deadline:
+            wake_if_asleep(page, name)
             for frame in page.frames:
                 try:
                     if frame.locator(RUN_BUTTON).count() > 0:
