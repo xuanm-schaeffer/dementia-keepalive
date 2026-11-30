@@ -5,6 +5,10 @@ on:
     - cron: "7 * * * *"   # every hour at :07 (UTC)
   workflow_dispatch:       # lets you run it manually from the Actions tab
 
+permissions:
+  actions: write    # lets the job re-enable itself so GitHub's 60-day inactivity rule never disables it
+  contents: read
+
 jobs:
   run-simulations:
     runs-on: ubuntu-latest
@@ -31,3 +35,9 @@ jobs:
           name: screenshots
           path: screenshots/
           retention-days: 3
+
+      - name: Keep workflow enabled
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-awake.yml/enable"
